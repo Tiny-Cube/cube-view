@@ -1,0 +1,28 @@
+[build-system]
+requires = ["uv_build>=0.9,<0.13"]
+build-backend = "uv_build"
+
+[project]
+name = "cube-view"
+version = "0.1.0"
+description = "Offline interactive GRO molecular cluster viewer"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Tiny-Cube", email = "1620836684@qq.com" }]
+dependencies = ["numpy>=2.0,<2.6"]
+
+[project.optional-dependencies]
+topology = ["MDAnalysis>=2.11,<3"]
+
+[project.urls]
+Repository = "https://github.com/Tiny-Cube/cube-view"
+Issues = "https://github.com/Tiny-Cube/cube-view/issues"
+
+[project.scripts]
+cube-view = "cube_view.viewer:main"
+
+[tool.uv.build-backend]
+source-include = ["view_clusters.py", "tests/**", "docs/**", "examples/**", "runs/**", "NOTICE.md", "uv.lock"]
+source-exclude = ["build/**", "dist/**", "**/__pycache__/**", "**/*.pyc"]

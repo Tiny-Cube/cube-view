@@ -1,0 +1,28 @@
+{
+  "source_commit": "d3da628",
+  "input": "anneal_a_fix.gro",
+  "source_runtime_dependency_required": false,
+  "samples": [
+    {
+      "center": 85,
+      "cutoff_angstrom": 6,
+      "atoms": 2752,
+      "neighbor_images": 31,
+      "exact_cluster_match": true
+    },
+    {
+      "center": 99,
+      "cutoff_angstrom": 6.1,
+      "atoms": 2236,
+      "neighbor_images": 25,
+      "exact_cluster_match": true
+    },
+    {
+      "center": 99,
+      "cutoff_angstrom": 30,
+      "atoms": 30014,
+      "neighbor_images": 348,
+      "exact_cluster_match": true
+    }
+  ]
+}

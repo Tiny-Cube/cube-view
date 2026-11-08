@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+*.egg-info/
+# Keep locally supplied simulation structures and outputs out of the repository.
+/data/
+/results/
