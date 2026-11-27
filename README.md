@@ -1,6 +1,6 @@
 # cube-view
 
-独立的 GRO 三维分子簇查看器。输入一个 GROMACS `.gro` 文件，在本地浏览器选择中央分子、调节距离阈值，显示不同大小的完整分子簇。**不依赖 cube 或量化计算软件。**
+独立的 GRO 与 Wren HDF5 三维分子簇查看器。输入一个 GROMACS `.gro` 文件，在本地浏览器选择中央分子、调节距离阈值，显示不同大小的完整分子簇。**不依赖 cube 或量化计算软件。**
 
 ## 安装与运行
 
@@ -58,3 +58,5 @@ uv build
 渲染行为测试还需要 Node.js，缺少 Node.js 时明确跳过；几何和 HTTP 测试只需 Python 与 NumPy。`examples/benzene.gro` 是合成示例，不含私有 MD 数据。
 
 从 Tiny-Cube/cube 提取为独立项目，保留 MIT 许可证，来源见 [NOTICE.md](NOTICE.md)。
+
+HDF5 多帧归档可用 `uv run --locked --extra hdf5 cube-view anneal.wren.h5` 打开，在工具栏选择原始 MD 帧号及 monomer 或 dimer。[使用说明](docs/usage.md#hdf5-多帧)
