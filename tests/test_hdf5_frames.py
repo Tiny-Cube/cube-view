@@ -119,3 +119,16 @@ class FrameSelectorTest(unittest.TestCase):
             self.assertEqual(last.cluster(7,3.)['groups'][1]['minimum_distance'],2.5)
             self.assertEqual(first.dimer_cluster(pair,4.)['neighbor_images'],1)
             self.assertEqual(H5Frames(path,pbc=False).get(10).cluster(7,3.5)['neighbor_images'],1)
+            # Version 2 records a different search extent for each kind.
+            with h5py.File(path,'r+') as h:
+                h.attrs['schema'] = 'wren-geometry/2'
+                h['neighbors/cluster'] = h['neighbors/monomer']
+                h['neighbors/cluster'].attrs['mm_cutoff_angstrom'] = 3.5
+                h['neighbors/dimer'].attrs['mm_cutoff_angstrom'] = 3.
+            current = H5Frames(path,max_cutoff=5).get(10)
+            with patch.object(current,'_candidates',side_effect=AssertionError('unexpected search')):
+                self.assertEqual(current.cluster(7,3.5)['neighbor_images'],2)
+                self.assertEqual(current.dimer_cluster(pair,3.)['neighbor_images'],0)
+            with patch.object(current,'_dimer_contacts', wraps=current._dimer_contacts) as search:
+                self.assertEqual(current.dimer_cluster(pair,3.5)['neighbor_images'],1)
+                search.assert_called_once()

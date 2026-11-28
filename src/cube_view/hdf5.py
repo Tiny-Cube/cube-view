@@ -19,9 +19,9 @@ class H5Frames:
         self.max_cutoff = max_cutoff
         with h5py.File(self.path, 'r') as h:
             schema = h.attrs.get('schema')
-            if schema not in ('wren-geometry/1', 'wren-geometry/1-draft'):
+            if schema not in ('wren-geometry/1', 'wren-geometry/1-draft', 'wren-geometry/2'):
                 raise ValueError('expected a Wren geometry archive')
-            self.formal = schema == 'wren-geometry/1'
+            self.formal = schema != 'wren-geometry/1-draft'
             self.ids = h['frames/id'][:].tolist()
             self.rows = {frame: i for i, frame in enumerate(self.ids)}
             if not self.ids or len(self.rows) != len(self.ids):
@@ -43,7 +43,8 @@ class H5Frames:
             self.saved_rows = {}
             if 'neighbors' in h:
                 neighbors = h['neighbors']
-                if 'core_local_atom_numbers_one_based' in neighbors and 'dimer_core_cutoff_angstrom' in neighbors.attrs:
+                if (schema != 'wren-geometry/2' and 'core_local_atom_numbers_one_based' in neighbors
+                        and 'dimer_core_cutoff_angstrom' in neighbors.attrs):
                     self.core = neighbors['core_local_atom_numbers_one_based'][:] - 1
                     self.core_cutoff = float(neighbors.attrs['dimer_core_cutoff_angstrom'])
                     if (not len(self.core) or min(self.core) < 0 or max(self.core) >= min(np.diff(offsets))
@@ -54,9 +55,11 @@ class H5Frames:
             if self.formal:
                 if list(self.saved_rows) != self.ids or len(h['neighbors/frame_id']) != len(self.ids):
                     raise ValueError('neighbor tables must cover every saved frame in order')
-                self.mm_cutoff = float(neighbors.attrs['mm_all_atom_cutoff_angstrom'])
+                self.mm_cutoffs = {}
+                self.monomer_table = 'cluster' if schema == 'wren-geometry/2' else 'monomer'
                 for name in ('monomer', 'dimer'):
-                    table = neighbors[name]
+                    table = neighbors[self.monomer_table if name == 'monomer' else name]
+                    self.mm_cutoffs[name] = float(table.attrs.get('mm_cutoff_angstrom',neighbors.attrs['mm_all_atom_cutoff_angstrom']))
                     ptr = table['frame_ptr'][:]
                     if (len(ptr) != len(self.ids)+1 or ptr[0] != 0 or np.any(np.diff(ptr) < 0)
                             or ptr[-1] != len(table['qm_mol_id']) or len(table['mm_ptr']) != ptr[-1]+1):
@@ -137,10 +140,10 @@ class H5Structure(Structure):
 
     def _stored_shell(self, kind, identity, cutoff):
         import h5py
-        if not self.archive.formal or cutoff > self.archive.mm_cutoff:
+        if not self.archive.formal or cutoff > self.archive.mm_cutoffs[kind]:
             return None
         with h5py.File(self.archive.path, 'r') as h:
-            table = h['neighbors'][kind]
+            table = h['neighbors'][self.archive.monomer_table if kind == 'monomer' else kind]
             if kind == 'monomer':
                 frame = self.archive.rows[self.frame]
                 start, end = table['frame_ptr'][frame:frame+2]
