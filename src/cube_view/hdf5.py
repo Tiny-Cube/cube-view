@@ -23,6 +23,11 @@ class H5Frames:
                 raise ValueError('expected a Wren geometry archive')
             self.formal = schema != 'wren-geometry/1-draft'
             self.ids = h['frames/id'][:].tolist()
+            self.times_ps = None
+            if 'frames/time_ps' in h:
+                times = h['frames/time_ps'][:]
+                if times.shape == (len(self.ids),) and np.isfinite(times).all():
+                    self.times_ps = times.tolist()
             self.rows = {frame: i for i, frame in enumerate(self.ids)}
             if not self.ids or len(self.rows) != len(self.ids):
                 raise ValueError('frame IDs must be nonempty and unique')
@@ -64,6 +69,28 @@ class H5Frames:
                     if (len(ptr) != len(self.ids)+1 or ptr[0] != 0 or np.any(np.diff(ptr) < 0)
                             or ptr[-1] != len(table['qm_mol_id']) or len(table['mm_ptr']) != ptr[-1]+1):
                         raise ValueError(f'inconsistent {name} frame or MM offsets')
+            self.fragment_catalog = None
+            if schema == 'wren-geometry/2' and 'neighbors/one_fragment' in h and 'neighbors/two_fragment' in h:
+                one = h['neighbors/one_fragment']
+                ptr = one['atom_ptr'][:]
+                atoms = one['local_atom_numbers_one_based'][:] - 1
+                ids = one['id'][:]
+                if len(ptr) != len(ids)+1 or ptr[0] != 0 or ptr[-1] != len(atoms) or np.any(np.diff(ptr) <= 0):
+                    raise ValueError('invalid fragment atom offsets')
+                self.fragment_catalog = {}
+                for fid, mol, number, a, b in zip(ids, one['mol_id'][:], one['number'][:], ptr[:-1], ptr[1:], strict=True):
+                    slot = self.slots.get(int(mol))
+                    local = atoms[a:b].tolist()
+                    if (slot is None or fid in self.fragment_catalog or min(local) < 0
+                            or max(local) >= offsets[slot]-offsets[slot-1] or len(set(local)) != len(local)):
+                        raise ValueError('invalid HDF5 fragment definition')
+                    self.fragment_catalog[int(fid)] = (int(mol), int(number), local)
+                for name in ('one_fragment','two_fragment'):
+                    table = h['neighbors'][name]
+                    frame_ptr = table['frame_ptr'][:]
+                    if (len(frame_ptr) != len(self.ids)+1 or frame_ptr[0] != 0 or np.any(np.diff(frame_ptr)<0)
+                            or frame_ptr[-1] != len(table['fragment_id'])):
+                        raise ValueError(f'invalid {name} frame offsets')
             bonds = top['bonds'][:]
         if bonds.ndim != 2 or bonds.shape[1] != 2 or np.any(bonds < 0) or np.any(bonds >= n):
             raise ValueError('invalid HDF5 bond indices')
@@ -106,6 +133,7 @@ class H5Structure(Structure):
         data = super().metadata()
         for m, identity in zip(data['molecules'], self.mol_ids, strict=True):
             m['id'] = identity
+        data['has_fragments'] = self.archive.fragment_catalog is not None
         data['has_dimers'] = self.archive.core is not None or bool(self.archive.saved_rows)
         return data
 
@@ -137,6 +165,93 @@ class H5Structure(Structure):
             self._dimer_rows[key] = index
             pairs[key] = {'id':key, 'a':a, 'b':b, 'image':shift, 'core_min_angstrom':distance}
         return pairs
+
+    @cached_property
+    def one_fragment(self):
+        import h5py
+        catalog = self.archive.fragment_catalog
+        if catalog is None:
+            raise ValueError('archive has no fragment tables')
+        frame = self.archive.rows[self.frame]
+        with h5py.File(self.archive.path) as h:
+            table = h['neighbors/one_fragment']
+            lo, hi = table['frame_ptr'][frame:frame+2]
+            ids = table['fragment_id'][lo:hi].tolist()
+        result = {}
+        for fid in ids:
+            if fid not in catalog or str(fid) in result:
+                raise ValueError('invalid fragment ID in frame')
+            mol, number, atoms = catalog[fid]
+            result[str(fid)] = {'id':str(fid), 'molecule':mol, 'number':number, 'atoms':len(atoms)}
+        return result
+
+    @cached_property
+    def two_fragment(self):
+        import h5py
+        singles = self.one_fragment
+        frame = self.archive.rows[self.frame]
+        result = {}
+        with h5py.File(self.archive.path) as h:
+            t = h['neighbors/two_fragment']
+            lo, hi = t['frame_ptr'][frame:frame+2]
+            fields = ('fragment_id','mol_id','b_image','min_angstrom','same_molecule','intramolecular')
+            for (a,b), owners, image, distance, same, intra in zip(*(t[k][lo:hi].tolist() for k in fields), strict=True):
+                if self.cell is None and any(image):
+                    continue
+                if str(a) not in singles or str(b) not in singles:
+                    raise ValueError('fragment pair references an absent fragment')
+                first, second = singles[str(a)], singles[str(b)]
+                if owners != [first['molecule'], second['molecule']]:
+                    raise ValueError('fragment pair parent molecules disagree with the catalog')
+                key = f'{a}_{b}' + ('_img_'+'_'.join(map(str,image)) if any(image) else '')
+                if key in result:
+                    raise ValueError('duplicate fragment pair image')
+                result[key] = {'id':key, 'a':first, 'b':second, 'image':image, 'distance':distance,
+                               'same_molecule':same, 'intramolecular':intra}
+        return result
+
+    def fragment_geometry(self, kind, key):
+        records = self.one_fragment if kind == 'one_fragment' else self.two_fragment
+        if key not in records:
+            raise ValueError(f'unknown {kind} in frame {self.frame}')
+        record = records[key]
+        zero = (0,0,0)
+        sites = ([(record,zero)] if kind == 'one_fragment'
+                 else [(record['a'],zero), (record['b'],tuple(record['image']))])
+        coords, groups, elements, names, serials, global_ids, atom_groups, local_ids = ([] for _ in range(8))
+        # Merge shared atoms only within the same molecular image. Preserve bonds
+        # across fragment boundaries when both endpoints belong to the selection.
+        images = {}
+        for gi, (frag, image) in enumerate(sites):
+            mol_id, number, local = self.archive.fragment_catalog[int(frag['id'])]
+            mol = self.molecules[self.slots[mol_id]-1]
+            index = images.setdefault((mol_id,image), {})
+            shift = np.asarray(image) @ self.cell if self.cell is not None else 0
+            start = len(coords)
+            for atom in local:
+                if atom in index:
+                    continue
+                index[atom] = len(coords)
+                coords.append(mol.coordinates[atom]+shift)
+                source = int(mol.indices[atom])
+                elements.append(mol.elements[atom])
+                names.append(self.data['atoms'][source]['name'])
+                serials.append(self.data['atoms'][source]['serial'])
+                global_ids.append(source+1)
+                local_ids.append(atom+1)
+                atom_groups.append(gi)
+            groups.append({'molecule':mol_id, 'fragment':number, 'fragment_id':frag['id'], 'image':image,
+                           'start':start, 'count':len(coords)-start})
+        bonds = []
+        for (mol_id,image), index in images.items():
+            bonds.extend([[index[a],index[b]] for a,b in self.molecules[self.slots[mol_id]-1].bonds
+                          if a in index and b in index])
+        xyz = np.asarray(coords)
+        return {'kind':kind,'selection':record,'center':key,'frame':self.frame,'cutoff':None,
+                'coordinates':(xyz-xyz.mean(axis=0)).tolist(),'elements':elements,'names':names,
+                'serials':serials,'global_indices':global_ids,'local_indices':local_ids,'groups':groups,
+                'atom_groups':atom_groups,'bonds':bonds,'periodic':self.cell is not None,
+                'qm_groups':len(groups),'central_atoms':len(coords),'neighbor_images':0,'coordinate_unit':'Angstrom'}
 
     def _stored_shell(self, kind, identity, cutoff):
         import h5py

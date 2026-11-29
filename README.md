@@ -59,4 +59,4 @@ uv build
 
 从 Tiny-Cube/cube 提取为独立项目，保留 MIT 许可证，来源见 [NOTICE.md](NOTICE.md)。
 
-HDF5 多帧归档可用 `uv run --locked --extra hdf5 cube-view anneal.wren.h5` 打开，在工具栏选择原始 MD 帧号及 monomer 或 dimer。[使用说明](docs/usage.md#hdf5-多帧)
+HDF5 多帧归档可用 `uv run --locked --extra hdf5 cube-view anneal.wren.h5` 打开。在工具栏选择原始 MD 帧号后，可以查看 `monomer` 或 `dimer`。含片段索引的 v2 归档还支持按帧选择 `one_fragment` 和 `two_fragment`，显示片段原子、片段对的周期镜像和最近距离。[使用说明](docs/usage.md#hdf5-多帧)

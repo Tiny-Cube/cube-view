@@ -14,6 +14,8 @@ function renderer(script,cluster){
 function test(script,cluster){
  const r=renderer(script,cluster),canvas=r.node('canvas'),n=cluster.elements.length,original=JSON.stringify(cluster);
  const heavy=cluster.elements.filter(e=>e!=='H').length;
+ const example={a:1,b:46,image:[0,-1,0],core_min_angstrom:3.08663366};
+ assert.equal(r.run(`choiceName('dimer',${JSON.stringify(example)})`),'1-46[0,-1,0]  core 最近原子距离 3.087 Å');
  assert.equal(+canvas.dataset.visibleAtoms,heavy);
  r.run('hydrogen=true;prepareVisibility();draw()');assert.equal(+canvas.dataset.drawnAtoms,n);
  assert.equal(canvas.dataset.quality,'full');
@@ -44,16 +46,43 @@ function test(script,cluster){
  const empty=renderer(script,h);assert.equal(+empty.node('canvas').dataset.drawnAtoms,0);empty.run('hydrogen=true;prepareVisibility();draw()');assert.equal(+empty.node('canvas').dataset.drawnAtoms,1);
  return {atoms:n,full_scene_unchanged:true,preview_and_cancel_restore:true,projection_matches:true};
 }
+async function testPlayback(script,cluster){
+ const r=renderer(script,cluster);
+ r.run(`structure={frames:[10,45,120],frame_times_ps:[0,2,7]};
+        $('center').value='19';$('rate').value='4';setFrame(0);
+        let releaseFrame;const loadedFrames=[];
+        loadCluster=async follow=>{
+          loadedFrames.push([structure.frames[$('frame').selectedIndex],$('center').value,follow]);
+          return new Promise(resolve=>{releaseFrame=resolve});
+        }`);
+ const loadDone=async success=>{r.run(`releaseFrame(${success})`);await new Promise(resolve=>setImmediate(resolve))};
+ const tick=()=>{assert.equal(r.timers.size,1);const [key,fn]=r.timers.entries().next().value;r.timers.delete(key);fn()};
+ r.node('play').onclick();
+ assert.equal(r.timers.size,0); // No advance before the current request resolves.
+ await loadDone(true);tick();
+ assert.equal(r.node('frame-position').textContent,'2 / 3 · 2 ps');
+ await loadDone(true);tick();await loadDone(true);
+ assert.deepEqual(JSON.parse(r.run('JSON.stringify(loadedFrames)')),[[10,'19',true],[45,'19',true],[120,'19',true]]);
+ assert.equal(r.node('play').textContent,'播放');assert.equal(r.timers.size,0);
+ r.node('play').onclick(); // Replay from the end.
+ assert.equal(r.node('frame').selectedIndex,0);
+ r.node('play').onclick();await loadDone(true);
+ assert.equal(r.timers.size,0); // A late response after pause must not restart the timer.
+ r.node('play').onclick();await loadDone(false);
+ assert.equal(r.node('play').textContent,'播放');assert.equal(r.timers.size,0);
+}
 function benchmark(script,cluster,preview=false){
  const r=renderer(script,cluster);r.run(`hydrogen=true;if(typeof prepareVisibility!=="undefined")prepareVisibility();${preview?'motion=true;':''}`);
  for(let i=0;i<5;i++)r.run('rx+=.002;draw()');r.reset();
  const samples=[];for(let i=0;i<25;i++){const start=performance.now();r.run('rx+=.002;draw()');samples.push(performance.now()-start)}samples.sort((a,b)=>a-b);
  return {js_only_median_ms:samples[12],js_only_p95_ms:samples[23],stroke_calls_per_frame:(r.calls.stroke||0)/25,fill_calls_per_frame:(r.calls.fill||0)/25,visible_atoms:+r.node('canvas').dataset.visibleAtoms,drawn_atoms:+(r.node('canvas').dataset.drawnAtoms||r.node('canvas').dataset.visibleAtoms)};
 }
-if(require.main===module){
+async function main(){
  const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
  const result={checks:test(input.script,input.cluster)};
+ await testPlayback(input.script,input.cluster);
  if(input.baseline_script)result.benchmark={baseline:benchmark(input.baseline_script,input.cluster),optimized_full:benchmark(input.script,input.cluster),optimized_preview:benchmark(input.script,input.cluster,true)};
  console.log(JSON.stringify(result));
 }
+if(require.main===module) main().catch(error=>{console.error(error);process.exitCode=1});
 module.exports={renderer,test,benchmark};
